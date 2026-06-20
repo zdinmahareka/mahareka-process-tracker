@@ -1,0 +1,532 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  DIRECTOR
+  SPACE_LEAD
+  FOLDER_PIC
+  TEAM_MEMBER
+  VIEWER
+}
+
+enum FolderStatus {
+  ACTIVE
+  IN_PROGRESS
+  ON_HOLD
+  PENDING_HANDOVER
+  CONVERTED
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  WAITING
+  BLOCKED
+  COMPLETED
+}
+
+enum IssueStatus {
+  OPEN
+  IN_REVIEW
+  WAITING_FOR_DECISION
+  WAITING_FOR_CLIENT
+  WAITING_FOR_SUBCON
+  RESOLVED
+  CLOSED
+}
+
+enum IssueType {
+  ISSUE
+  RFI
+  DECISION_REQUIRED
+  CLARIFICATION
+  SITE_PROBLEM
+  DESIGN_CONFLICT
+  MATERIAL_ISSUE
+  SUBCON_ISSUE
+  CLIENT_INSTRUCTION
+  VARIATION_VO
+  DEFECT
+  RISK
+}
+
+enum DecisionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum DocumentCategory {
+  QUOTATION
+  INVOICE
+  CONTRACT_LOA
+  DRAWING
+  SITE_PHOTO
+  CLIENT_APPROVAL
+  SUBCON_QUOTATION
+  MATERIAL_REFERENCE
+  PROGRESS_CLAIM
+  HANDOVER_DOCUMENT
+  DEFECT_PHOTO
+  OTHER
+}
+
+enum FolderLinkType {
+  HANDOVER
+  CONVERSION
+  REFERENCE
+}
+
+// ─── Auth Models ─────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?
+  role          UserRole  @default(TEAM_MEMBER)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts          Account[]
+  sessions          Session[]
+  spaceMembers      SpaceMember[]
+  assignedTasks     Task[]          @relation("TaskAssignee")
+  createdFolders    Folder[]        @relation("FolderCreator")
+  picFolders        Folder[]        @relation("FolderPIC")
+  raisedIssues      IssueTicket[]   @relation("IssueRaiser")
+  assignedIssues    IssueTicket[]   @relation("IssueAssignee")
+  approvedDecisions Decision[]      @relation("DecisionApprover")
+  uploadedDocuments Document[]      @relation("DocumentUploader")
+  issueComments     IssueComment[]
+  activityLogs      ActivityLog[]
+  archivedFolders   ArchiveRecord[] @relation("ArchiveClosedBy")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Spaces ──────────────────────────────────────────────────────────────────
+
+model Space {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  color       String   @default("#167f78")
+  icon        String   @default("Building2")
+  order       Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members             SpaceMember[]
+  folders             Folder[]
+  workflowTemplates   WorkflowTemplate[]
+  conversionRulesFrom ConversionRule[]   @relation("ConversionFrom")
+  conversionRulesTo   ConversionRule[]   @relation("ConversionTo")
+  issueTickets        IssueTicket[]
+  decisions           Decision[]
+}
+
+model SpaceMember {
+  id                 String   @id @default(cuid())
+  userId             String
+  spaceId            String
+  role               UserRole @default(TEAM_MEMBER)
+  isLead             Boolean  @default(false)
+  canCreateFolder    Boolean  @default(false)
+  canApproveHandover Boolean  @default(false)
+  canArchive         Boolean  @default(false)
+  workload           Int      @default(0)
+  createdAt          DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, spaceId])
+}
+
+// ─── Folders ─────────────────────────────────────────────────────────────────
+
+model Folder {
+  id          String       @id @default(cuid())
+  name        String
+  folderType  String       @default("Project")
+  client      String?
+  spaceId     String
+  status      FolderStatus @default(ACTIVE)
+  picId       String?
+  createdById String?
+  dueDate     DateTime?
+  startDate   DateTime?
+  notes       String?      @db.Text
+  isArchived  Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  space            Space                   @relation(fields: [spaceId], references: [id])
+  pic              User?                   @relation("FolderPIC", fields: [picId], references: [id])
+  createdBy        User?                   @relation("FolderCreator", fields: [createdById], references: [id])
+  workflowInstance WorkflowInstance?
+  previousLinks    FolderLink[]            @relation("LinkNextFolder")
+  nextLinks        FolderLink[]            @relation("LinkPrevFolder")
+  issueTickets     IssueTicket[]
+  decisions        Decision[]
+  documents        Document[]
+  tasks            Task[]
+  activityLogs     ActivityLog[]
+  handoverItems    HandoverChecklistItem[]
+  archiveRecord    ArchiveRecord?
+}
+
+model FolderLink {
+  id               String         @id @default(cuid())
+  previousFolderId String
+  nextFolderId     String
+  linkType         FolderLinkType @default(HANDOVER)
+  transferNotes    String?        @db.Text
+  createdAt        DateTime       @default(now())
+
+  previousFolder Folder @relation("LinkPrevFolder", fields: [previousFolderId], references: [id])
+  nextFolder     Folder @relation("LinkNextFolder", fields: [nextFolderId], references: [id])
+}
+
+// ─── Workflow Templates ───────────────────────────────────────────────────────
+
+model WorkflowTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  spaceId     String?
+  isDefault   Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  space          Space?                  @relation(fields: [spaceId], references: [id])
+  stageTemplates WorkflowStageTemplate[]
+  instances      WorkflowInstance[]
+}
+
+model WorkflowStageTemplate {
+  id          String  @id @default(cuid())
+  templateId  String
+  name        String
+  description String?
+  order       Int     @default(0)
+
+  template             WorkflowTemplate      @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  subworkflowTemplates SubworkflowTemplate[]
+}
+
+model SubworkflowTemplate {
+  id              String @id @default(cuid())
+  stageTemplateId String
+  name            String
+  order           Int    @default(0)
+
+  stageTemplate WorkflowStageTemplate @relation(fields: [stageTemplateId], references: [id], onDelete: Cascade)
+  taskTemplates TaskTemplate[]
+}
+
+model TaskTemplate {
+  id                    String   @id @default(cuid())
+  subworkflowTemplateId String
+  name                  String
+  description           String?
+  priority              Priority @default(MEDIUM)
+  order                 Int      @default(0)
+
+  subworkflowTemplate SubworkflowTemplate @relation(fields: [subworkflowTemplateId], references: [id], onDelete: Cascade)
+}
+
+// ─── Workflow Instances ───────────────────────────────────────────────────────
+
+model WorkflowInstance {
+  id         String   @id @default(cuid())
+  folderId   String   @unique
+  templateId String?
+  name       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  folder         Folder                  @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  template       WorkflowTemplate?       @relation(fields: [templateId], references: [id])
+  stageInstances WorkflowStageInstance[]
+}
+
+model WorkflowStageInstance {
+  id                 String     @id @default(cuid())
+  workflowInstanceId String
+  name               String
+  description        String?
+  order              Int        @default(0)
+  status             TaskStatus @default(NOT_STARTED)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  workflowInstance WorkflowInstance @relation(fields: [workflowInstanceId], references: [id], onDelete: Cascade)
+  tasks            Task[]
+  issueTickets     IssueTicket[]
+  decisions        Decision[]
+}
+
+// ─── Tasks ────────────────────────────────────────────────────────────────────
+
+model Task {
+  id              String     @id @default(cuid())
+  folderId        String
+  stageInstanceId String?
+  subworkflowName String?
+  name            String
+  description     String?    @db.Text
+  status          TaskStatus @default(NOT_STARTED)
+  priority        Priority   @default(MEDIUM)
+  assignedToId    String?
+  dueDate         DateTime?
+  completedAt     DateTime?
+  order           Int        @default(0)
+  raciR           String?
+  raciA           String?
+  raciC           String?
+  raciI           String?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  folder         Folder                 @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  stageInstance  WorkflowStageInstance? @relation(fields: [stageInstanceId], references: [id])
+  assignedTo     User?                  @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  checklistItems ChecklistItem[]
+  documents      Document[]             @relation("TaskDocs")
+  issueTickets   IssueTicket[]          @relation("TaskTickets")
+  activityLogs   ActivityLog[]
+}
+
+model ChecklistItem {
+  id          String   @id @default(cuid())
+  taskId      String
+  text        String
+  isCompleted Boolean  @default(false)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+}
+
+// ─── Issue Tickets ────────────────────────────────────────────────────────────
+
+model IssueTicket {
+  id                 String      @id @default(cuid())
+  ticketNumber       String      @unique
+  spaceId            String
+  folderId           String
+  stageInstanceId    String?
+  taskId             String?
+  title              String
+  description        String?     @db.Text
+  issueType          IssueType   @default(ISSUE)
+  status             IssueStatus @default(OPEN)
+  priority           Priority    @default(MEDIUM)
+  raisedById         String?
+  responsibleId      String?
+  decisionNeededFrom String?
+  dueDate            DateTime?
+  resolvedAt         DateTime?
+  resolution         String?     @db.Text
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  space         Space                  @relation(fields: [spaceId], references: [id])
+  folder        Folder                 @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  stageInstance WorkflowStageInstance? @relation(fields: [stageInstanceId], references: [id])
+  task          Task?                  @relation("TaskTickets", fields: [taskId], references: [id])
+  raisedBy      User?                  @relation("IssueRaiser", fields: [raisedById], references: [id])
+  responsible   User?                  @relation("IssueAssignee", fields: [responsibleId], references: [id])
+  comments      IssueComment[]
+  documents     Document[]             @relation("IssueDocs")
+  decisions     Decision[]
+}
+
+model IssueComment {
+  id        String   @id @default(cuid())
+  issueId   String
+  authorId  String
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  issue  IssueTicket @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  author User        @relation(fields: [authorId], references: [id])
+}
+
+// ─── Decisions ────────────────────────────────────────────────────────────────
+
+model Decision {
+  id              String         @id @default(cuid())
+  spaceId         String
+  folderId        String
+  stageInstanceId String?
+  issueId         String?
+  title           String
+  description     String?        @db.Text
+  status          DecisionStatus @default(PENDING)
+  approvedById    String?
+  decisionDate    DateTime?
+  costImpact      String?
+  timeImpact      String?
+  qualityImpact   String?
+  proofUrl        String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  space         Space                  @relation(fields: [spaceId], references: [id])
+  folder        Folder                 @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  stageInstance WorkflowStageInstance? @relation(fields: [stageInstanceId], references: [id])
+  issue         IssueTicket?           @relation(fields: [issueId], references: [id])
+  approvedBy    User?                  @relation("DecisionApprover", fields: [approvedById], references: [id])
+  documents     Document[]             @relation("DecisionDocs")
+}
+
+// ─── Documents ────────────────────────────────────────────────────────────────
+
+model Document {
+  id           String           @id @default(cuid())
+  folderId     String
+  taskId       String?
+  issueId      String?
+  decisionId   String?
+  name         String
+  category     DocumentCategory @default(OTHER)
+  fileUrl      String?
+  fileSize     Int?
+  mimeType     String?
+  version      Int              @default(1)
+  uploadedById String?
+  description  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  folder     Folder       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  task       Task?        @relation("TaskDocs", fields: [taskId], references: [id])
+  issue      IssueTicket? @relation("IssueDocs", fields: [issueId], references: [id])
+  decision   Decision?    @relation("DecisionDocs", fields: [decisionId], references: [id])
+  uploadedBy User?        @relation("DocumentUploader", fields: [uploadedById], references: [id])
+}
+
+// ─── Handover ────────────────────────────────────────────────────────────────
+
+model HandoverChecklistItem {
+  id          String   @id @default(cuid())
+  folderId    String
+  text        String
+  isCompleted Boolean  @default(false)
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  folder Folder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+}
+
+// ─── Conversion Rules ────────────────────────────────────────────────────────
+
+model ConversionRule {
+  id                String   @id @default(cuid())
+  fromSpaceId       String
+  toSpaceId         String
+  buttonLabel       String   @default("Convert to Next Space")
+  transferDocuments Boolean  @default(true)
+  transferIssues    Boolean  @default(true)
+  transferDecisions Boolean  @default(true)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  fromSpace Space @relation("ConversionFrom", fields: [fromSpaceId], references: [id])
+  toSpace   Space @relation("ConversionTo", fields: [toSpaceId], references: [id])
+}
+
+// ─── Activity Log ─────────────────────────────────────────────────────────────
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  folderId  String?
+  taskId    String?
+  userId    String?
+  action    String
+  details   String?  @db.Text
+  createdAt DateTime @default(now())
+
+  folder Folder? @relation(fields: [folderId], references: [id])
+  task   Task?   @relation(fields: [taskId], references: [id])
+  user   User?   @relation(fields: [userId], references: [id])
+}
+
+// ─── Archive ──────────────────────────────────────────────────────────────────
+
+model ArchiveRecord {
+  id           String   @id @default(cuid())
+  folderId     String   @unique
+  archivedById String?
+  closeReason  String?
+  finalStatus  String?
+  notes        String?  @db.Text
+  createdAt    DateTime @default(now())
+
+  folder     Folder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  archivedBy User?  @relation("ArchiveClosedBy", fields: [archivedById], references: [id])
+}
