@@ -17,7 +17,7 @@ import {
   CheckCircle2, Circle, Clock, Minus, AlertTriangle, FolderOpen,
 } from "lucide-react";
 import { FOLDER_STATUS_LABELS, TASK_STATUS_LABELS, ISSUE_STATUS_LABELS, DECISION_STATUS_LABELS, DOCUMENT_CATEGORY_LABELS } from "@/types";
-import { WorkflowTree } from "@/components/workflow/workflow-tree";
+import { WorkflowTab } from "@/components/workflow/workflow-tab";
 import { IssuesTab } from "@/components/issues/issues-tab";
 import { DecisionsTab } from "@/components/decisions/decisions-tab";
 import { DocumentsTab } from "@/components/documents/documents-tab";
@@ -32,7 +32,7 @@ interface Props {
 export default async function FolderWorkspacePage({ params }: Props) {
   const { folderId } = await params;
 
-  const [folder, issues, decisions, documents, activityLogs] = await Promise.all([
+  const [folder, issues, decisions, documents, activityLogs, activeUsers] = await Promise.all([
     getFolderById(folderId),
     getIssuesByFolder(folderId),
     getDecisionsByFolder(folderId),
@@ -42,6 +42,11 @@ export default async function FolderWorkspacePage({ params }: Props) {
       orderBy: { createdAt: "desc" },
       take: 20,
       include: { user: { select: { name: true } } },
+    }),
+    prisma.user.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
     }),
   ]);
 
@@ -200,7 +205,7 @@ export default async function FolderWorkspacePage({ params }: Props) {
 
           <div className="flex-1 overflow-y-auto">
             <TabsContent value="workflow" className="m-0 p-4">
-              <WorkflowTree folder={folder} />
+              <WorkflowTab folder={folder} users={activeUsers} templates={spaceTemplates} />
             </TabsContent>
 
             <TabsContent value="issues" className="m-0 p-4">
@@ -210,6 +215,8 @@ export default async function FolderWorkspacePage({ params }: Props) {
                 spaceId={folder.spaceId}
                 spaceName={folder.space.name}
                 folderName={folder.name}
+                users={activeUsers}
+                stageInstances={folder.workflowInstance?.stageInstances?.map((s: any) => ({ id: s.id, name: s.name })) ?? []}
               />
             </TabsContent>
 
